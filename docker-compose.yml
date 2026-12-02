@@ -1,0 +1,28 @@
+name: coldspan-lab
+services:
+  coldspan:
+    build: ./backend
+    container_name: cc-coldspan-lab-coldspan-10
+    ports: ["13109:13100"]
+    volumes:
+      - coldspan_sqlite:/data
+      - ./frontend:/app/frontend:ro
+    environment:
+      COLDSPAN_DATA: /data
+      COLDSPAN_PORT: "13100"
+      PYTHONPATH: /app/backend
+      COLDSPAN_FRONTEND: /app/frontend
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:13100/login', timeout=5)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+volumes:
+  coldspan_sqlite:

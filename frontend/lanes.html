@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>冷链跨段 · 廊道名册</title>
+  <link rel="stylesheet" href="/static/css/coldspan.css" />
+</head>
+<body class="app-shell drawer-right">
+  <div class="main-col">
+    <header class="top-bar">
+      <h1>廊道名册</h1>
+      <p class="page-desc">温区廊道启用与设定；停用廊禁止正式收货读绿</p>
+      <p id="session-banner" class="session-banner">加载会话…</p>
+    </header>
+    <div id="flash-bar" class="flash-bar hidden"></div>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>当前数据</h2>
+        <button type="button" id="btn-refresh">刷新</button>
+      </div>
+      <div id="data-table" class="table-host"></div>
+    </section>
+    <section class="panel">
+      <h2>业务写入</h2>
+      <form id="action-form" class="action-form" data-write-only>
+        <label>廊道编码<input name="lane_code" type="text" required /></label>
+        <label>温区名称<input name="zone_name" type="text" required /></label>
+        <label>设定温度℃<input name="temp_set_c" type="number" required /></label>
+        <label>状态（启用/停用）<input name="status" type="text" required /></label>
+        <label>备注<input name="note" type="text" /></label>
+        <button type="submit" data-write-only>提交本页写入</button>
+      </form>
+    </section>
+    <section class="panel panel-secondary">
+      <h2>本页汇总</h2>
+      <pre id="summary-box" class="summary-box"></pre>
+      <p class="chain-note">主链：廊道 → 收货 → 绑仪 → 超温 → 扣留 → 放行 → 铅封 → 交班贯验</p>
+    </section>
+    <section class="panel panel-cross">
+      <h2>跨表联检读口</h2>
+      <div class="cross-row">
+        <label>箱号<input id="cross-box" placeholder="例如 BOX-霜桥3" /></label>
+        <button type="button" id="btn-cross">联检</button>
+      </div>
+      <pre id="cross-box-out" class="summary-box"></pre>
+      <p class="chain-note">联检结果来自 linkage，不是本页单点状态。</p>
+    </section>
+  </div>
+  <aside id="drawer-nav" class="drawer ice"></aside>
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/pages/lanes.js"></script>
+</body>
+</html>

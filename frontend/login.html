@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>冷链跨段 · 登录</title>
+  <link rel="stylesheet" href="/static/css/coldspan.css" />
+</head>
+<body>
+  <div class="login-wrap">
+    <h1>冷链跨段中转台</h1>
+    <p>登录后进入廊道与放行主链。请输入账号与密码。</p>
+    <form id="login-form">
+      <label>账号<input name="username" value="dispatcher" autocomplete="username" /></label>
+      <label>密码<input name="password" type="password" value="coldspan" autocomplete="current-password" /></label>
+      <button type="submit">登录</button>
+    </form>
+    <p id="login-err" class="flash-bar err hidden"></p>
+    <p class="chain-note">写账号 dispatcher / coldspan；只读 observer / coldspan</p>
+  </div>
+  <script src="/static/js/common.js"></script>
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const err = document.getElementById("login-err");
+      try {
+        await CS.api("POST", "/api/login", Object.fromEntries(fd.entries()));
+        location.href = "/lanes";
+      } catch (e) {
+        err.textContent = String(e.message || e);
+        err.classList.remove("hidden");
+      }
+    });
+  </script>
+</body>
+</html>
