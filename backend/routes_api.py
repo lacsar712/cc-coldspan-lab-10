@@ -9,6 +9,7 @@ from litestar.exceptions import HTTPException
 
 from auth import can_write
 from services import (
+    bypass_svc,
     excursion_svc,
     hold_svc,
     intake_svc,
@@ -115,6 +116,61 @@ async def api_linkage_evaluate(request: Request, data: dict[str, Any]) -> dict[s
     }
 
 
+# --- coldspan-10：缺铅封双绿封堵的专用读/写口 -----------------------------
+
+
+@post("/api/surveys/submit")
+async def api_survey_submit(request: Request, data: dict[str, Any]) -> dict[str, Any]:
+    """贯验席受控提交：过缺封闸 + 封号锁；无封返回 400 中文拒因并留影子。"""
+    u = _require_write(request)
+    try:
+        result = survey_svc.submit_handoff(data, u["username"])
+    except survey_svc.HandoffSealGateError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except seal_svc.SealNumberLocked as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return result
+
+
+@get("/api/surveys/view")
+async def api_survey_view(request: Request) -> dict[str, Any]:
+    """贯验列表读口：正式贯验 + 旁路指纹集无封戳影子（含拒因）。"""
+    _user(request)
+    return survey_svc.list_view()
+
+
+@get("/api/releases/kit-set")
+async def api_release_kit_set(request: Request) -> dict[str, Any]:
+    """齐套读集合：正式收货集合按有封/无封拆分（齐套灯权威读口）。"""
+    _user(request)
+    return release_svc.kit_read_set()
+
+
+@get("/api/releases/kit-light")
+async def api_release_kit_light(request: Request) -> dict[str, Any]:
+    _user(request)
+    box = str(request.query_params.get("box_code") or "").strip()
+    if not box:
+        raise HTTPException(status_code=400, detail="box_code不能为空")
+    return release_svc.kit_light_for_box(box)
+
+
+@get("/api/linkage/shadow-reconcile")
+async def api_shadow_reconcile(request: Request) -> dict[str, Any]:
+    """中转旁路两轨影子与正式贯验表的联查对账。"""
+    _user(request)
+    return bypass_svc.reconcile_shadows()
+
+
+@get("/api/seals/by-box/{box_code:str}")
+async def api_seals_by_box(request: Request, box_code: str) -> dict[str, Any]:
+    """封详情读口：按箱核对铅封号；锡苗袋22 返回空列表即封号空缺。"""
+    _user(request)
+    return {"box_code": box_code, "items": seal_svc.list_for_box(box_code)}
+
+
 def _bind_crud(svc: Any, prefix: str, tag: str) -> list[Callable[..., Any]]:
     @get(prefix, name=f"list_{tag}")
     async def list_items(request: Request) -> dict[str, Any]:
@@ -178,6 +234,12 @@ API_HANDLERS: list[Any] = [
     api_policy,
     api_health,
     api_linkage_evaluate,
+    api_survey_submit,
+    api_survey_view,
+    api_release_kit_set,
+    api_release_kit_light,
+    api_shadow_reconcile,
+    api_seals_by_box,
     *_bind_crud(lane_svc, "/api/lanes", "lanes"),
     *_bind_crud(intake_svc, "/api/intake", "intake"),
     *_bind_crud(logger_svc, "/api/loggers", "loggers"),

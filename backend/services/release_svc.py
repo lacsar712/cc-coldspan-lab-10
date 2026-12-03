@@ -11,6 +11,122 @@ def _row(r: Any) -> dict[str, Any]:
     return dict(r)
 
 
+# ---------------------------------------------------------------------------
+# coldspan-10：齐套灯读口（归属 release_svc）。
+# 齐套册不再读 handoff_survey 里自报的 kit_light，而是改读「正式收货集合」，
+# 并按路段铅封实物把箱拆成 有封 / 无封 两轨：无封箱灯只能是「未齐」，列表不空亮。
+# ---------------------------------------------------------------------------
+
+KIT_GREEN = "齐套"
+KIT_RED = "未齐"
+
+
+def _seal_partition(conn: Any, box_code: str) -> dict[str, Any]:
+    rows = conn.execute(
+        "SELECT seal_no, status, route_seg FROM route_seal WHERE box_code=? ORDER BY id",
+        (box_code,),
+    ).fetchall()
+    seals = [dict(r) for r in rows]
+    intact = [s for s in seals if s.get("status") == "完好" and s.get("seal_no")]
+    broken = [s for s in seals if s.get("status") == "断封"]
+    if intact:
+        latest = intact[-1]  # 已按 id 升序
+        return {
+            "sealed": True,
+            "kit_light": KIT_GREEN,
+            "seal_no": latest["seal_no"],
+            "intact_seals": intact,
+            "broken_seals": broken,
+            "reason": f"存在完好铅封 {latest['seal_no']}，齐套灯可读齐套",
+        }
+    if broken:
+        return {
+            "sealed": False,
+            "kit_light": KIT_RED,
+            "seal_no": "",
+            "intact_seals": [],
+            "broken_seals": broken,
+            "reason": f"铅封均为断封（{ '、'.join(s['seal_no'] for s in broken) }），无完好铅封，齐套灯不得亮",
+        }
+    return {
+        "sealed": False,
+        "kit_light": KIT_RED,
+        "seal_no": "",
+        "intact_seals": [],
+        "broken_seals": [],
+        "reason": "路段铅封册核对无封、封号空缺，齐套灯为未齐",
+    }
+
+
+def kit_read_set() -> dict[str, Any]:
+    """齐套读集合：正式收货集合内按铅封有无拆两轨；影收箱不进正式集合。"""
+    with connect() as conn:
+        formal_boxes = [
+            r["box_code"]
+            for r in conn.execute(
+                "SELECT DISTINCT box_code FROM intake_lot WHERE status='正式收货' ORDER BY box_code"
+            ).fetchall()
+        ]
+        all_intake_boxes = [
+            r["box_code"]
+            for r in conn.execute("SELECT DISTINCT box_code FROM intake_lot ORDER BY box_code").fetchall()
+        ]
+        sealed: list[dict[str, Any]] = []
+        unsealed: list[dict[str, Any]] = []
+        for box in formal_boxes:
+            part = _seal_partition(conn, box)
+            row = {"box_code": box, **part}
+            (sealed if part["sealed"] else unsealed).append(row)
+        outside_formal = [b for b in all_intake_boxes if b not in set(formal_boxes)]
+    return {
+        "title": "齐套读集合（正式集合·有封/无封拆分）",
+        "formal_set": formal_boxes,
+        "sealed": sealed,
+        "unsealed": unsealed,
+        "outside_formal": outside_formal,
+        "sealed_count": len(sealed),
+        "unsealed_count": len(unsealed),
+        "note": "齐套册改读正式集合；无封箱列入无封轨，齐套灯不得空亮；自报 kit_light 不作数",
+    }
+
+
+def kit_light_for_box(box_code: str) -> dict[str, Any]:
+    """单箱齐套灯的权威读口：只认正式收货 + 完好铅封实物集合。"""
+    box = str(box_code or "").strip()
+    ks = kit_read_set()
+    for row in ks["sealed"]:
+        if row["box_code"] == box:
+            return {
+                "box_code": box,
+                "kit_light": KIT_GREEN,
+                "sealed": True,
+                "in_formal_set": True,
+                "seal_no": row["seal_no"],
+                "reason": row["reason"],
+                "source": "release_svc.kit_read_set",
+            }
+    for row in ks["unsealed"]:
+        if row["box_code"] == box:
+            return {
+                "box_code": box,
+                "kit_light": KIT_RED,
+                "sealed": False,
+                "in_formal_set": True,
+                "seal_no": "",
+                "reason": row["reason"],
+                "source": "release_svc.kit_read_set",
+            }
+    return {
+        "box_code": box,
+        "kit_light": KIT_RED,
+        "sealed": False,
+        "in_formal_set": False,
+        "seal_no": "",
+        "reason": "到件不在「正式收货」集合（可能仍为影收或无到件记录），不进入齐套读集",
+        "source": "release_svc.kit_read_set",
+    }
+
+
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         cur = conn.execute("SELECT * FROM release_cert ORDER BY id DESC LIMIT ?", (limit,))

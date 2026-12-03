@@ -2,6 +2,7 @@
 """冷链跨段 · 路段铅封服务。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from db import audit, connect, now_iso
@@ -9,6 +10,117 @@ from db import audit, connect, now_iso
 
 def _row(r: Any) -> dict[str, Any]:
     return dict(r)
+
+
+class SealNumberLocked(ValueError):
+    """同一封号已被一笔贯验绿行锁定，并发/重复提交的第二行绿必须拒绝。"""
+
+    def __init__(self, seal_no: str, message: str | None = None):
+        self.seal_no = seal_no
+        super().__init__(message or f"封号 {seal_no} 已锁定：同一封号不得写出第二行绿")
+
+
+def latest_intact_seal(box_code: str) -> dict[str, Any] | None:
+    """取箱下最新一条「完好」铅封；断封/无记录都返回 None。"""
+    with connect() as conn:
+        r = conn.execute(
+            "SELECT * FROM route_seal WHERE box_code=? AND status='完好' ORDER BY id DESC LIMIT 1",
+            (box_code,),
+        ).fetchone()
+    return _row(r) if r else None
+
+
+def list_for_box(box_code: str, limit: int = 50) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM route_seal WHERE box_code=? ORDER BY id DESC LIMIT ?",
+            (box_code, limit),
+        ).fetchall()
+    return [_row(r) for r in rows]
+
+
+def validate_seal_for_survey(box_code: str, seal_no: str | None = None) -> dict[str, Any]:
+    """贯验铅封闸（只核「有没有完好铅封」这一段）。
+
+    - 显式给封号：必须在 route_seal 中属于该箱且状态为完好；
+    - 未给封号：取该箱最新完好封；没有即缺封。
+    返回 {"ok": bool, "seal": row|None, "reason": str}。
+    """
+    wanted = (seal_no or "").strip()
+    if wanted:
+        with connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM route_seal WHERE seal_no=? AND box_code=? LIMIT 1",
+                (wanted, box_code),
+            ).fetchone()
+        if r is None:
+            return {
+                "ok": False,
+                "seal": None,
+                "reason": f"铅封号 {wanted} 在路段铅封册中查无记录（箱 {box_code} 封号空缺），缺封不得贯验双绿",
+            }
+        seal = _row(r)
+        if seal.get("status") != "完好":
+            return {
+                "ok": False,
+                "seal": seal,
+                "reason": f"铅封号 {wanted} 状态为「{seal.get('status')}」，非完好铅封，不得贯验双绿",
+            }
+        return {"ok": True, "seal": seal, "reason": ""}
+
+    seal = latest_intact_seal(box_code)
+    if seal is None:
+        return {
+            "ok": False,
+            "seal": None,
+            "reason": f"箱 {box_code} 无完好铅封（路段铅封册核对无封、封号空缺），缺封不得贯验双绿",
+        }
+    return {"ok": True, "seal": seal, "reason": ""}
+
+
+def acquire_green_lock(
+    conn: sqlite3.Connection,
+    *,
+    seal_no: str,
+    box_code: str,
+    survey_no: str = "",
+    actor: str = "",
+    fingerprint: str = "",
+) -> dict[str, Any]:
+    """在调用方事务内抢封号锁。seal_number_lock.seal_no 唯一约束是并发终裁：
+
+    两个交班员同时用同一封号贯验时，只有一个 INSERT 成功；另一方收到
+    IntegrityError 并转成 SealNumberLocked（调用方回滚正式贯验写入）。
+    """
+    ts = now_iso()
+    try:
+        cur = conn.execute(
+            "INSERT INTO seal_number_lock "
+            "(seal_no, box_code, survey_no, owner_actor, fingerprint, status, created_at, released_at) "
+            "VALUES (?,?,?,?,?, 'locked', ?, NULL)",
+            (seal_no, box_code, survey_no, actor, fingerprint, ts),
+        )
+    except sqlite3.IntegrityError as e:
+        raise SealNumberLocked(seal_no) from e
+    return {
+        "id": int(cur.lastrowid),
+        "seal_no": seal_no,
+        "box_code": box_code,
+        "owner_actor": actor,
+        "status": "locked",
+    }
+
+
+def get_lock(seal_no: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM seal_number_lock WHERE seal_no=?", (seal_no,)).fetchone()
+    return _row(r) if r else None
+
+
+def list_locks(limit: int = 200) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM seal_number_lock ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return [_row(r) for r in rows]
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:

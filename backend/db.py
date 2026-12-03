@@ -107,9 +107,63 @@ CREATE TABLE IF NOT EXISTS handoff_survey (
     kit_light TEXT NOT NULL DEFAULT '未齐',
     status TEXT NOT NULL DEFAULT '待贯验',
     concluded_at TEXT,
+    seal_no TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    gate_key TEXT NOT NULL DEFAULT '',
     actor TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+-- coldspan-10：冷链快照表。缺封闸键（gate_key）随每次贯验联检嵌入本表，
+-- 贯验写口在同一事务内读取闸键决定拒回刷或放行。
+CREATE TABLE IF NOT EXISTS cold_chain_snapshot (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    box_code TEXT NOT NULL,
+    gate_key TEXT NOT NULL,
+    seal_present INTEGER NOT NULL DEFAULT 0,
+    formal_intake INTEGER NOT NULL DEFAULT 0,
+    seal_fingerprint TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '{}',
+    actor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_snapshot_box ON cold_chain_snapshot(box_code, id);
+
+-- coldspan-10：中转旁路账册（无封偷绿影子）。一次拒贯同事务双写两轨：
+-- track='bypass' 中转旁路轨 / track='external' 外检轨，pair_key 配对对账。
+CREATE TABLE IF NOT EXISTS bypass_ledger (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shadow_no TEXT NOT NULL UNIQUE,
+    pair_key TEXT NOT NULL,
+    track TEXT NOT NULL,
+    box_code TEXT NOT NULL,
+    survey_no TEXT NOT NULL DEFAULT '',
+    seal_no TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    seal_stamp TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '拒贯验',
+    actor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bypass_box ON bypass_ledger(box_code);
+CREATE INDEX IF NOT EXISTS idx_bypass_pair ON bypass_ledger(pair_key);
+CREATE INDEX IF NOT EXISTS idx_bypass_stamp ON bypass_ledger(seal_stamp);
+
+-- coldspan-10：封号锁。seal_no 唯一：同一封号并发贯验只有一方能抢到锁、写出绿行。
+CREATE TABLE IF NOT EXISTS seal_number_lock (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    seal_no TEXT NOT NULL UNIQUE,
+    box_code TEXT NOT NULL,
+    survey_no TEXT NOT NULL DEFAULT '',
+    owner_actor TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'locked',
+    created_at TEXT NOT NULL,
+    released_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS audit_trail (
@@ -133,23 +187,42 @@ BUSINESS_TABLES = (
     "route_seal",
     "handoff_survey",
 )
+# coldspan-10 新增的 cold_chain_snapshot / bypass_ledger / seal_number_lock 为
+# 运行时闸口/台账表，由 survey_svc / bypass_svc / seal_svc 写入，不纳入 seed
+# 全表填充断言与 count_table 白名单的业务八表。
+
+# 旧库 handoff_survey 缺少 coldspan-10 新增列时的轻量迁移（新库建表已含）。
+_SURVEY_MIGRATION_COLUMNS = (
+    ("seal_no", "TEXT NOT NULL DEFAULT ''"),
+    ("fingerprint", "TEXT NOT NULL DEFAULT ''"),
+    ("gate_key", "TEXT NOT NULL DEFAULT ''"),
+)
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(handoff_survey)").fetchall()}
+    for name, ddl in _SURVEY_MIGRATION_COLUMNS:
+        if name not in cols:
+            conn.execute(f"ALTER TABLE handoff_survey ADD COLUMN {name} {ddl}")
+
+
 def ensure_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as conn:
+        conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA_SQL)
+        _migrate(conn)
         conn.commit()
 
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     ensure_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -205,9 +278,12 @@ def fetch_by_box(table: str, box_code: str, limit: int = 20) -> list[dict[str, A
 
 
 def health_snapshot() -> dict[str, Any]:
+    counts = {t: count_table(t) for t in BUSINESS_TABLES}
+    # 兼容既有测试/页面使用的短键名（intake -> intake_lot）
+    counts["intake"] = counts["intake_lot"]
     return {
         "db_path": str(DB_PATH),
-        "counts": {t: count_table(t) for t in BUSINESS_TABLES},
+        "counts": counts,
         "audit": count_table("audit_trail"),
         "generated_at": now_iso(),
     }

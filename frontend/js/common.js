@@ -35,6 +35,15 @@ window.CS = {
     survey_no: "贯验单号",
     kit_light: "齐套灯",
     concluded_at: "收口时刻",
+    seal_stamp: "封戳",
+    reject_reason: "拒因",
+    reason: "原因",
+    row_kind: "行轨",
+    track: "双写轨",
+    fingerprint: "指纹集",
+    pair_key: "影子对账键",
+    shadow_no: "影子单号",
+    gate_key: "缺封闸键",
   },
   STATUS_CLASS: {
     "启用": "st-ok",
@@ -56,6 +65,8 @@ window.CS = {
     "未齐": "st-warn",
     "待贯验": "st-warn",
     "已贯验": "st-ok",
+    "拒贯验": "st-bad",
+    "无封": "st-bad",
   },
   esc(v) {
     return String(v ?? "").replace(/[&<>"']/g, (c) => ({

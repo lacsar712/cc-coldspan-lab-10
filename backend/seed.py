@@ -75,4 +75,14 @@ def seed_data() -> None:
             "INSERT INTO handoff_survey(survey_no, box_code, kit_light, status, concluded_at, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
             ("SV-02", "BOX-霜桥3", "未齐", "待贯验", None, "seed", ts, ts),
         )
+        # coldspan-10 红题夹具：锡苗袋22 已正式收货、记录仪 LOG-XM22 有效绑定，
+        # 但路段铅封册刻意无任何封号（无铅封），也无正式放行证、无扣留记录。
+        conn.execute(
+            "INSERT INTO intake_lot(lot_no, box_code, lane_code, product_sku, qty, status, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            ("LOT-XM22", "锡苗袋22", "L-A2", "SKU-XIMIAO-22", 22, "正式收货", "seed", ts, ts),
+        )
+        conn.execute(
+            "INSERT INTO logger_bind(box_code, logger_no, status, bound_at, unbound_at, actor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            ("锡苗袋22", "LOG-XM22", "有效", ts, None, "seed", ts, ts),
+        )
         conn.commit()

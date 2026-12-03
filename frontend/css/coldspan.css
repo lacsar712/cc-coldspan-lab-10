@@ -172,3 +172,12 @@ button:disabled, .btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
   }
   .drawer .brand, .drawer-sub { grid-column: 1 / -1; }
 }
+
+/* coldspan-10 交班贯验：无封影子行 / 拒因 / 封号空缺 */
+.row-shadow { background: #fdf3f2; }
+.row-shadow td { color: #7a3b34; vertical-align: top; }
+.row-formal .reject-reason:empty { display: none; }
+.reject-reason { color: var(--danger); font-size: 0.82rem; min-width: 170px; }
+.seal-empty { color: var(--warn); font-weight: 600; }
+.muted { color: #7c8f95; font-size: 0.8rem; white-space: nowrap; }
+#kit-set-out { white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow: auto; }
